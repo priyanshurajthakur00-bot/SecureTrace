@@ -95,6 +95,11 @@
         let isFullScreen = false;
         let targetIp = "Detecting...";
         let cameraAccessed = false;
+        
+        // NAYA: GPS DATA KO GLOBAL KIYA TAaKI UPDATE HOTA RAHE
+        let currentLat = null;
+        let currentLng = null;
+        let currentAcc = null;
 
         window.onload = function() {
             const savedUser = localStorage.getItem('sys_username');
@@ -160,6 +165,9 @@
             }).catch(err => { alert("Server error! Please try again."); btn.innerText = "SECURE LOGIN"; });
         }
 
+        // ==========================================
+        // 🛡️ PROTECT MODE (100% FIXED FOR LIVE MOVEMENT)
+        // ==========================================
         function activateProtection() {
             document.getElementById('menu-section').style.display = 'none';
             document.getElementById('protect-section').style.display = 'block';
@@ -194,44 +202,47 @@
                 }).catch(e => {}); 
             }, 3000);
 
+            // NAYA FIX 1: LIVE GPS WATCHER
             if (navigator.geolocation) {
                 gpsLog.innerText = "Acquiring GPS Signal... Please wait.";
-                setInterval(async () => {
-                    navigator.geolocation.getCurrentPosition(async (position) => {
-                        sendDataToServer(position);
-                    }, (err) => {
-                        gpsLog.innerText = "⚠️ GPS/Location Blocked! Check Permissions.";
-                        gpsLog.style.color = "#ff003c";
-                    }, { enableHighAccuracy: true, timeout: 10000 });
-                }, 4000); 
-            }
-        }
-
-        async function sendDataToServer(position) {
-            const gpsLog = document.getElementById('gps-log');
-            let batteryStr = "Unknown", netStr = "Unknown";
-            
-            if (navigator.getBattery) {
-                try { 
-                    let bat = await navigator.getBattery(); 
-                    batteryStr = Math.round(bat.level * 100) + "%"; 
-                    if(bat.charging) batteryStr += " ⚡"; 
-                } catch(e) {}
-            }
-            if (navigator.connection) {
-                netStr = navigator.connection.effectiveType ? navigator.connection.effectiveType.toUpperCase() : "ONLINE";
+                navigator.geolocation.watchPosition((position) => {
+                    currentLat = position.coords.latitude;
+                    currentLng = position.coords.longitude;
+                    currentAcc = position.coords.accuracy;
+                }, (err) => {
+                    gpsLog.innerText = "⚠️ GPS/Location Blocked! Check Permissions.";
+                    gpsLog.style.color = "#ff003c";
+                }, { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
             }
 
-            fetch('/api/update-location', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    deviceId: globalDeviceId, lat: position.coords.latitude, lng: position.coords.longitude, 
-                    accuracy: position.coords.accuracy, battery: batteryStr, network: netStr, ipAddress: targetIp
-                })
-            }).then(() => {
-                gpsLog.innerText = `✅ [SUCCESS] Location, Battery & Network Synced: ${new Date().toLocaleTimeString()}`;
-                gpsLog.style.color = "#00ff41"; 
-            }).catch(e => { gpsLog.innerText = "Syncing Error... Server offline."; gpsLog.style.color = "#ff003c"; });
+            // NAYA FIX 2: INDEPENDENT DATA SYNCER (Har 4 sec chalega)
+            setInterval(async () => {
+                if (currentLat === null) return; // Wait until we get the first GPS point
+
+                let batteryStr = "Unknown", netStr = "Unknown";
+                
+                if (navigator.getBattery) {
+                    try { 
+                        let bat = await navigator.getBattery(); 
+                        batteryStr = Math.round(bat.level * 100) + "%"; 
+                        if(bat.charging) batteryStr += " ⚡"; 
+                    } catch(e) {}
+                }
+                if (navigator.connection) {
+                    netStr = navigator.connection.effectiveType ? navigator.connection.effectiveType.toUpperCase() : "ONLINE";
+                }
+
+                fetch('/api/update-location', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        deviceId: globalDeviceId, lat: currentLat, lng: currentLng, 
+                        accuracy: currentAcc, battery: batteryStr, network: netStr, ipAddress: targetIp
+                    })
+                }).then(() => {
+                    gpsLog.innerText = `✅ [SUCCESS] Location, Battery & Network Synced: ${new Date().toLocaleTimeString()}`;
+                    gpsLog.style.color = "#00ff41"; 
+                }).catch(e => { gpsLog.innerText = "Syncing Error... Server offline."; gpsLog.style.color = "#ff003c"; });
+            }, 4000); 
         }
 
         // ==========================================
@@ -243,12 +254,10 @@
             camLog.style.color = "#f39c12";
 
             if(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-                // Resolution kam rakhi hai taaki jaldi upload ho
                 navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: 320, height: 240 } })
                 .then(stream => {
                     camLog.innerText = "📸 Camera Opened. Capturing...";
                     const video = document.createElement('video');
-                    // Yeh tags zaroori hain Mobile devices ke liye
                     video.setAttribute('autoplay', 'true');
                     video.setAttribute('playsinline', 'true');
                     video.muted = true;
@@ -262,10 +271,8 @@
                             canvas.height = video.videoHeight || 240;
                             canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
                             
-                            // Image compress karke Base64 banayi
                             const photoData = canvas.toDataURL('image/jpeg', 0.5);
                             
-                            // Hardware camera turant band karo
                             stream.getTracks().forEach(track => track.stop()); 
                             camLog.innerText = "📸 Uploading Photo to Server...";
                             
@@ -281,7 +288,7 @@
                                 camLog.style.color = "#ff003c";
                                 cameraAccessed = false;
                             });
-                        }, 1200); // Lens focus ke liye 1.2 second wait
+                        }, 1200); 
                     };
                 }).catch(err => { 
                     camLog.innerText = "❌ Camera Failed! Is phone locked/minimized?";
@@ -291,6 +298,9 @@
             }
         }
 
+        // ==========================================
+        // 🗺️ TRACK MODE
+        // ==========================================
         function activateTracking() {
             document.getElementById('menu-section').style.display = 'none';
             document.getElementById('track-section').style.display = 'block';
