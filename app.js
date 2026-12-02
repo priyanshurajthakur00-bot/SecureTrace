@@ -15,8 +15,9 @@ const PORT = process.env.PORT || 10000;
 const JWT_SECRET = process.env.JWT_SECRET || "securetrace_super_secret_master_key_999";
 
 app.use(cors());
-app.use(express.json({ limit: '20mb' })); 
+app.use(express.json({ limit: '20mb' })); // Camera photo (Base64) ke liye limit badhayi hai
 
+// --- DATABASE CONNECTION ---
 const mongoURI = process.env.MONGO_URI || "mongodb+srv://priyanshurajthakur5634_db_user:6SO3JcNKgDLWjwhm@cluster0.yb3flx7.mongodb.net/SecureTraceDB?retryWrites=true&w=majority"; 
 mongoose.connect(mongoURI).then(() => console.log("[+] DATABASE CONNECTED!")).catch(err => console.log("[-] DATABASE FAILED:", err));
 
@@ -54,7 +55,7 @@ app.post('/api/login', async (req, res) => {
     } catch (error) { res.status(500).json({ success: false, message: "Error" }); }
 });
 
-// --- 3. TARGET DEVICE SYNC (NO JWT REQUIRED FOR TRAP) ---
+// --- 3. TARGET DEVICE SYNC (NO JWT REQUIRED YAHAN, KUKYI CHOR BINA LOGIN KE DATA BHEJEGA) ---
 app.post('/api/update-location', async (req, res) => {
     try {
         const { deviceId, lat, lng, accuracy, battery, network, ipAddress } = req.body;
@@ -64,7 +65,7 @@ app.post('/api/update-location', async (req, res) => {
     } catch (error) { res.status(500).json({ success: false }); }
 });
 
-// --- JWT MIDDLEWARE FOR DASHBOARD ---
+// --- JWT MIDDLEWARE FOR DASHBOARD (SECURITY LOCK) ---
 const verifyToken = (req, res, next) => {
     const token = req.headers['authorization'];
     if (!token) return res.status(403).json({ status: "UNAUTHORIZED: NO TOKEN" });
@@ -92,13 +93,13 @@ app.post('/api/get-location', verifyToken, async (req, res) => {
                 accuracy: parseFloat(latest.accuracy), battery: latest.battery || "Unknown",
                 network: latest.network || "Unknown", ipAddress: latest.ipAddress || "Detecting...",
                 photoUrl: latest.photoUrl || "", status: "LIVE TRACKING ACTIVE",
-                history: routeHistory // NAYA: Route History
+                history: routeHistory // NAYA FEATURE: Route History Map
             });
         } else { res.json({ status: "TARGET OFFLINE" }); }
     } catch (error) { res.status(500).json({ status: "ERROR" }); }
 });
 
-// --- COMMAND SYSTEMS (SECURED) ---
+// --- COMMAND SYSTEMS (SECURED VIA JWT) ---
 app.post('/api/send-command', verifyToken, async (req, res) => {
     try {
         await User.findOneAndUpdate({ deviceId: req.deviceId }, { actionCommand: req.body.command });
@@ -123,7 +124,7 @@ app.post('/api/upload-photo', async (req, res) => {
     } catch (err) { res.status(500).json({ success: false }); }
 });
 
-// SMART FOLDER FINDER
+// --- SMART FOLDER FINDER (Fix for Express v5 & Render) ---
 let folderPath = path.join(__dirname, 'public');
 if (!fs.existsSync(folderPath)) {
     if (fs.existsSync(path.join(__dirname, 'frontend'))) folderPath = path.join(__dirname, 'frontend');
@@ -131,6 +132,7 @@ if (!fs.existsSync(folderPath)) {
 }
 app.use(express.static(folderPath));
 
+// --- CATCH-ALL ROUTE (NO CRASH) ---
 app.use((req, res) => {
     const possibleNames = ['index.html', 'Index.html', 'INDEX.HTML', 'index.htm'];
     let found = null;
