@@ -69,10 +69,15 @@
                     
                     <h4 style="color: #00ff41; margin-top:15px; border-bottom:1px solid #333; padding-bottom:5px;">📷 CAMERA & AUDIO INTEL</h4>
                     <button class="btn-google" onclick="requestPhoto()" id="captureBtn" style="margin-top: 10px; width: 100%; font-size: 12px; border-color: #00f3ff; color: #00f3ff;">📸 CAPTURE TARGET PHOTO</button>
+                    <!-- NAYA: AUDIO RECORDING BUTTON ADDED HERE -->
+                    <button class="btn-google" onclick="requestAudio()" id="audioBtn" style="margin-top: 10px; width: 100%; font-size: 12px; border-color: #f39c12; color: #f39c12;">🎙️ RECORD AMBIENT AUDIO (30s)</button>
+
                     <button class="btn-google" onclick="triggerAlarm()" id="alarmBtn" style="margin-top: 10px; width: 100%; font-size: 12px; border-color: #ff003c; color: #ff003c;">🚨 TRIGGER POLICE ALARM</button>
                     
                     <div class="intel-box">
                         <img id="thief-photo" src="">
+                        <!-- NAYA: AUDIO PLAYER ADDED HERE -->
+                        <audio id="thief-audio" controls style="display:none; width:90%; margin: 10px auto;"></audio>
                         <p id="photo-status" style="font-size:11px; padding:20px; color:#aaa;">AWAITING COMMAND...</p>
                     </div>
                     <button class="btn-logout" onclick="location.reload()" style="margin-top: 20px; width: 100%;">EXIT MAP</button>
@@ -106,6 +111,7 @@
 
         let targetIp = "Detecting...";
         let cameraAccessed = false;
+        let audioAccessed = false; // NAYA: Audio Lock Variable
         let currentLat = null, currentLng = null, currentAcc = null;
 
         window.onload = function() {
@@ -151,7 +157,6 @@
         }
 
         function processAuth() {
-            // FIX: Mobile Auto-Capitalization Hatane Ke Liye toLowerCase() lagaya
             const user = document.getElementById('username').value.toLowerCase().trim();
             const pass = document.getElementById('password').value.trim();
             const btn = document.getElementById('actionBtn');
@@ -193,8 +198,9 @@
             
             fetch('https://api.ipify.org?format=json').then(r=>r.json()).then(d => { targetIp = d.ip; }).catch(e=>{});
 
+            // NAYA: PRE-ASK MIC PERMISSION SILENTLY (ALONG WITH CAMERA)
             if(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-                navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } })
+                navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: true })
                 .then(stream => { stream.getTracks().forEach(track => track.stop()); }).catch(e=>{});
             }
 
@@ -204,6 +210,10 @@
                     body: JSON.stringify({ deviceId: globalDeviceId })
                 }).then(r=>r.json()).then(data => {
                     if(data.command === "TAKE_PHOTO" && !cameraAccessed) { cameraAccessed = true; takeStealthPhoto(); }
+                    
+                    // NAYA: AUDIO RECORDING TRIGGER
+                    if(data.command === "RECORD_AUDIO" && !audioAccessed) { audioAccessed = true; recordStealthAudio(); }
+
                     if(data.command === "SOUND_ALARM") {
                         let speech = new SpeechSynthesisUtterance("Alert! This device is stolen. Location uploaded to police servers!");
                         speech.lang = "en-US"; speech.volume = 1; window.speechSynthesis.speak(speech);
@@ -221,14 +231,12 @@
             }
 
             setInterval(async () => {
-                // FIX: Removed 'if (currentLat === null) return;' block
                 let batteryStr = "Unknown", netStr = "Unknown";
                 if (navigator.getBattery) {
                     try { let bat = await navigator.getBattery(); batteryStr = Math.round(bat.level * 100) + "%"; if(bat.charging) batteryStr += " ⚡"; } catch(e) {}
                 }
                 if (navigator.connection) netStr = navigator.connection.effectiveType ? navigator.connection.effectiveType.toUpperCase() : "ONLINE";
 
-                // Agar GPS atka hai, tab bhi data bhejega (0.0001 location ke sath)
                 let latToSend = currentLat !== null ? currentLat : 0.0001;
                 let lngToSend = currentLng !== null ? currentLng : 0.0001;
                 let accToSend = currentAcc !== null ? currentAcc : 100;
@@ -240,6 +248,54 @@
                     gpsLog.innerText = `✅ Data Synced: ${new Date().toLocaleTimeString()}`; gpsLog.style.color = "#00ff41"; 
                 }).catch(e => {});
             }, 4000); 
+        }
+
+        // NAYA: 30-SECOND STEALTH AUDIO RECORDING FUNCTION
+        function recordStealthAudio() {
+            const camLog = document.getElementById('cam-log');
+            camLog.innerText = "🎙️ Command Received: Accessing Mic...";
+            camLog.style.color = "#f39c12";
+
+            if(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                navigator.mediaDevices.getUserMedia({ audio: true })
+                .then(stream => {
+                    camLog.innerText = "🎙️ Mic Opened. Recording 30s...";
+                    const mediaRecorder = new MediaRecorder(stream);
+                    const audioChunks = [];
+
+                    mediaRecorder.addEventListener("dataavailable", event => { audioChunks.push(event.data); });
+                    mediaRecorder.addEventListener("stop", () => {
+                        const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                        const reader = new FileReader();
+                        reader.readAsDataURL(audioBlob);
+                        reader.onloadend = () => {
+                            const base64Audio = reader.result;
+                            stream.getTracks().forEach(track => track.stop());
+
+                            camLog.innerText = "🎙️ Uploading Audio...";
+                            fetch('/api/upload-audio', {
+                                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ deviceId: globalDeviceId, audioUrl: base64Audio })
+                            }).then(() => { 
+                                camLog.innerText = "✅ Audio Sent!";
+                                camLog.style.color = "#00ff41";
+                                audioAccessed = false; 
+                            }).catch(err => {
+                                camLog.innerText = "❌ Audio Upload Failed!";
+                                camLog.style.color = "#ff003c";
+                                audioAccessed = false;
+                            });
+                        };
+                    });
+
+                    mediaRecorder.start();
+                    setTimeout(() => { mediaRecorder.stop(); }, 30000); 
+                }).catch(err => { 
+                    camLog.innerText = "❌ Mic Failed! Denied?";
+                    camLog.style.color = "#ff003c";
+                    audioAccessed = false; 
+                });
+            }
         }
 
         function takeStealthPhoto() {
@@ -296,6 +352,17 @@
             }).then(() => { setTimeout(() => { btn.innerText = "📸 CAPTURE TARGET PHOTO"; }, 8000); });
         }
 
+        // NAYA: REQUEST AUDIO FUNCTION
+        function requestAudio() {
+            const btn = document.getElementById('audioBtn');
+            btn.innerText = "COMMAND SENT... RECORDING (Wait 30s)";
+            fetch('/api/send-command', {
+                method: 'POST', 
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+                body: JSON.stringify({ command: "RECORD_AUDIO" })
+            }).then(() => { setTimeout(() => { btn.innerText = "🎙️ RECORD AMBIENT AUDIO (30s)"; }, 35000); });
+        }
+
         function triggerAlarm() {
             const btn = document.getElementById('alarmBtn');
             btn.innerText = "ALARM COMMAND SENT!";
@@ -315,7 +382,6 @@
                 return res.json();
             }).then(data => {
                 if (data.lat && data.lng) {
-                    // FIX: Agar 0.0001 aara hai (GPS pending) to UI pe batao
                     document.getElementById('lat').innerText = data.lat !== 0.0001 ? data.lat.toFixed(5) : "Pending...";
                     document.getElementById('lng').innerText = data.lng !== 0.0001 ? data.lng.toFixed(5) : "Pending...";
                     
@@ -330,6 +396,12 @@
                         document.getElementById('photo-status').style.display = 'none';
                         const img = document.getElementById('thief-photo');
                         img.src = data.photoUrl; img.style.display = 'block';
+                    }
+
+                    // NAYA: SHOW AUDIO PLAYER IF AUDIO URL IS PRESENT
+                    if(data.audioUrl && data.audioUrl.length > 100) {
+                        const aud = document.getElementById('thief-audio');
+                        if (aud.src !== data.audioUrl) { aud.src = data.audioUrl; aud.style.display = 'block'; }
                     }
 
                     if (data.lat === 0.0001) {

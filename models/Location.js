@@ -9,6 +9,7 @@ const locationSchema = new mongoose.Schema({
     network: { type: String },      // YAHAN NETWORK SAVE HOGA
     ipAddress: { type: String },
     photoUrl: { type: String },
+    audioUrl: { type: String },     // NAYA: AUDIO SAVE KARNE KE LIYE
     timestamp: { type: Date, default: Date.now }
 });
 
